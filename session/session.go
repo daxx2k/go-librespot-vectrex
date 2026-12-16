@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
 
 	librespot "github.com/devgianlu/go-librespot"
 	"github.com/devgianlu/go-librespot/events"
@@ -71,7 +72,7 @@ func NewSessionFromOptions(ctx context.Context, opts *Options) (*Session, error)
 			return nil, fmt.Errorf("failed obtaining client token: %w", err)
 		}
 
-		opts.Log.Debugf("obtained new client token: %s", s.clientToken)
+		opts.Log.Debugf("obtained new client token")
 	} else {
 		s.clientToken = opts.ClientToken
 	}
@@ -186,6 +187,10 @@ func NewSessionFromOptions(ctx context.Context, opts *Options) (*Session, error)
 		Data:     s.ap.StoredCredentials(),
 	}); err != nil {
 		return nil, fmt.Errorf("failed authenticating with login5: %w", err)
+	}
+
+	if os.Getenv("VX_KEY_DIAG") == "1" {
+		opts.Log.Infof("vx-session same_account=%t client_token_present=%t", s.ap.Username() != "" && s.ap.Username() == s.login5.Username(), s.clientToken != "")
 	}
 
 	// initialize spclient

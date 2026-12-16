@@ -28,3 +28,9 @@ go build -p 1 -trimpath -tags netgo -ldflags '-s -w' -o vectrex-armv6 ./cmd/daem
 ```
 
 Do not run two daemons against the same configuration directory or audio pipe. The live test used a temporary copy of the configuration and a separate muted pipe. Two independent track loads each received one refusal and no automatic skips. Audio playback remains unresolved.
+
+## Session checks
+
+With `VX_KEY_DIAG=1`, the `vx-session` summaries report whether the access point and Login5 agree on a nonempty account name, a client token is present, the product type is known and Premium, and Connect has completed initial state setup. Only boolean values are emitted in these summaries. Presence does not establish that a token authorizes a specific track.
+
+To isolate startup timing, wait for both the product and ready summaries before issuing one play command. A code 1 refusal after readiness does not establish the server's reason. This branch does not change login behavior, and removes an upstream debug log of the client token.

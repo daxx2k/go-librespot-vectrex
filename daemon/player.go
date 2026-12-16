@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -208,6 +209,9 @@ func (p *AppPlayer) notifyPlaybackReadyIfNeeded() {
 	}
 
 	p.playbackReadyOnce.Do(func() {
+		if os.Getenv("VX_KEY_DIAG") == "1" && p.app.log != nil {
+			p.app.log.Infof("vx-session ready=true product_received=%t", p.prodInfo != nil)
+		}
 		close(p.playbackReadyCh)
 		p.app.server.Emit(&ApiEvent{Type: ApiEventTypePlaybackReady})
 	})
@@ -226,6 +230,9 @@ func (p *AppPlayer) handleAccesspointPacket(pktType ap.PacketType, payload []byt
 		}
 
 		p.prodInfo = &prod
+		if os.Getenv("VX_KEY_DIAG") == "1" && p.app.log != nil {
+			p.app.log.Infof("vx-session product_known=%t premium=%t", prod.Products[0].Type != "", strings.EqualFold(prod.Products[0].Type, "premium"))
+		}
 		p.emitQueue()
 		return nil
 	case ap.PacketTypeCountryCode:
