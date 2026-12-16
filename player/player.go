@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -777,6 +778,7 @@ func (p *Player) NewStream(ctx context.Context, client *http.Client, spotId libr
 	var normalisationFactor float32
 	var media *librespot.Media
 	var file *metadatapb.AudioFile
+	var trackFiles []*metadatapb.AudioFile
 	if spotId.Type() == librespot.SpotifyIdTypeTrack {
 		trackMeta, err := p.getUnrestrictedTrack(ctx, spotId)
 		if err != nil {
@@ -792,12 +794,13 @@ func (p *Player) NewStream(ctx context.Context, client *http.Client, spotId libr
 			return nil, fmt.Errorf("failed getting audio files metadata: %w", err)
 		}
 
-		var audioFiles []*metadatapb.AudioFile
 		for _, f := range audioFilesResp.Files {
-			audioFiles = append(audioFiles, f.File)
+			if af := f.GetFile(); af != nil && af.Format != nil && len(af.FileId) > 0 {
+				trackFiles = append(trackFiles, af)
+			}
 		}
 
-		file = selectBestMediaFormat(audioFiles, bitrate, p.flacEnabled)
+		file = selectBestMediaFormat(trackFiles, bitrate, p.flacEnabled)
 		if file == nil {
 			return nil, librespot.ErrNoSupportedFormats
 		}
@@ -840,11 +843,18 @@ func (p *Player) NewStream(ctx context.Context, client *http.Client, spotId libr
 		return nil, fmt.Errorf("unsupported spotify type: %s", spotId.Type())
 	}
 
-	p.events.PostStreamResolveAudioFile(playbackId, int32(bitrate), media, file)
-
 	log.Debugf("selected format %s (%x)", file.Format.String(), file.FileId)
 
-	audioKey, err := p.retrieveAudioKey(ctx, spotId, file.FileId)
+	if os.Getenv("VX_KEY_DIAG") != "1" || os.Getenv("VX_VORBIS_FALLBACK") != "1" {
+		trackFiles = nil
+	}
+	file, audioKey, err := requestTrackFile(ctx, file, trackFiles, func(candidate *metadatapb.AudioFile) ([]byte, error) {
+		if len(trackFiles) > 0 {
+			p.log.Infof("vx-file format=%s", candidate.GetFormat().String())
+		}
+		return p.retrieveAudioKey(ctx, spotId, candidate.FileId)
+	})
+	p.events.PostStreamResolveAudioFile(playbackId, int32(bitrate), media, file)
 	if err != nil {
 		return nil, fmt.Errorf("failed retrieving audio key: %w", err)
 	}

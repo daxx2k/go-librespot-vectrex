@@ -28,3 +28,9 @@ go build -p 1 -trimpath -tags netgo -ldflags '-s -w' -o vectrex-armv6 ./cmd/daem
 ```
 
 Do not run two daemons against the same configuration directory or audio pipe. The live test used a temporary copy of the configuration and a separate muted pipe. Two independent track loads each received one refusal and no automatic skips. Audio playback remains unresolved.
+
+## Bounded Vorbis fallback experiment
+
+Enable both `VX_KEY_DIAG=1` and `VX_VORBIS_FALLBACK=1` to test whether a refusal is confined to one encoding. On code 1 the player may request a single lower-bitrate Vorbis file from the same track's audio metadata. It uses the normal provider, requires a separate grant and never changes account or track. The fallback is disabled by default. Episodes, timeouts, cancellation and code 2 do not trigger this second request.
+
+On the test Pi both tracks received code 1 at 160 and 96 kbps. No automatic skips occurred. This experiment did not restore playback and is not recommended for continuous use. Run the player tests with the same build environment and `go test -tags 'netgo test_unit' ./player`.
