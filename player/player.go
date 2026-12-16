@@ -1,6 +1,7 @@
 package player
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -732,8 +734,25 @@ func (p *Player) getUnrestrictedTrack(ctx context.Context, spotId librespot.Spot
 	}
 
 	for _, alt := range trackMeta.Alternative {
+		if alt == nil || len(alt.Gid) != 16 || bytes.Equal(alt.Gid, trackMeta.Gid) {
+			continue
+		}
 		media = librespot.NewMediaFromTrack(alt)
 		if !isMediaRestricted(media, p.countryCode()) {
+			if os.Getenv("VX_KEY_DIAG") == "1" && os.Getenv("VX_VERIFY_RELINK") == "1" {
+				// Resolve the catalog's substitute once. Do not follow chains or
+				// mix fields from the restricted edition into the new record.
+				id := librespot.SpotifyIdFromGid(librespot.SpotifyIdTypeTrack, alt.Gid)
+				var full metadatapb.Track
+				if err := p.sp.ExtendedMetadataSimple(ctx, id, extmetadatapb.ExtensionKind_TRACK_V4, &full); err != nil {
+					return nil, fmt.Errorf("failed resolving alternate track: %w", err)
+				}
+				if !validRelink(alt.Gid, &full, p.countryCode()) {
+					return nil, librespot.ErrMediaRestricted
+				}
+				p.log.Infof("vx-catalog verified_relink=true")
+				return &full, nil
+			}
 			// Clear alternatives to avoid confusion
 			trackMeta.Alternative = nil
 
@@ -749,6 +768,11 @@ func (p *Player) getUnrestrictedTrack(ctx context.Context, spotId librespot.Spot
 
 	// We tried all alternatives, still restricted
 	return nil, librespot.ErrMediaRestricted
+}
+
+func validRelink(expected []byte, full *metadatapb.Track, country string) bool {
+	return len(country) == 2 && len(expected) == 16 && bytes.Equal(expected, full.GetGid()) &&
+		!isMediaRestricted(librespot.NewMediaFromTrack(full), country)
 }
 
 // StartPosition is where media of the given duration should start playing when
@@ -800,6 +824,22 @@ func (p *Player) NewStream(ctx context.Context, client *http.Client, spotId libr
 		file = selectBestMediaFormat(audioFiles, bitrate, p.flacEnabled)
 		if file == nil {
 			return nil, librespot.ErrNoSupportedFormats
+		}
+
+		if os.Getenv("VX_KEY_DIAG") == "1" {
+			listed := false
+			for _, f := range trackMeta.File {
+				if bytes.Equal(f.GetFileId(), file.FileId) && f.GetFormat() == file.GetFormat() {
+					listed = true
+				}
+			}
+			eligible := 0
+			for _, alt := range trackMeta.Alternative {
+				if alt != nil && len(alt.Gid) == 16 && !bytes.Equal(alt.Gid, spotId.Id()) && !isMediaRestricted(librespot.NewMediaFromTrack(alt), p.countryCode()) {
+					eligible++
+				}
+			}
+			p.log.Infof("vx-catalog original=%t gid_size=%d file_size=%d format=%s track_files=%d matched=%t alternatives=%d eligible=%d", bytes.Equal(spotId.Id(), requestedId.Id()), len(spotId.Id()), len(file.FileId), file.GetFormat().String(), len(trackMeta.File), listed, len(trackMeta.Alternative), eligible)
 		}
 
 		if p.normalisationEnabled {

@@ -34,3 +34,11 @@ Do not run two daemons against the same configuration directory or audio pipe. T
 With `VX_KEY_DIAG=1`, the `vx-session` summaries report whether the access point and Login5 agree on a nonempty account name, a client token is present, the product type is known and Premium, and Connect has completed initial state setup. Only boolean values are emitted in these summaries. Presence does not establish that a token authorizes a specific track.
 
 To isolate startup timing, wait for both the product and ready summaries before issuing one play command. A code 1 refusal after readiness does not establish the server's reason. This branch does not change login behavior, and removes an upstream debug log of the client token.
+
+## Catalog consistency experiment
+
+Set `VX_KEY_DIAG=1` to compare the chosen audio file with the resolved track metadata. The `vx-catalog` line shows whether the resolved track is the one requested, ID lengths, the format and a file match flag. Alternative counts describe the resolved record only. A candidate passing the local country check is not proof of a server grant.
+
+With `VX_VERIFY_RELINK=1` and diagnostics enabled, the player fetches the full catalog record for a substitute listed by Spotify instead of merging selected fields into the original record. It checks the ID and market restrictions again and does not follow chains. Run `go test -tags 'netgo test_unit' ./player` in the same build environment.
+
+On the Pi Zero W, both an original and a relinked track matched the selected 160 kbps file. The additional catalog lookup also matched, but the subsequent request still returned code 1. This is an opt-in diagnostic experiment and does not restore playback.
