@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"time"
 
@@ -92,7 +93,10 @@ func (p *KeyProvider) recvLoop() {
 
 			resp := bytes.NewReader(pkt.Payload)
 			var respSeq uint32
-			_ = binary.Read(resp, binary.BigEndian, &respSeq)
+			if err := binary.Read(resp, binary.BigEndian, &respSeq); err != nil {
+				p.log.Warnf("ignoring truncated audio key response without sequence")
+				continue
+			}
 
 			req, ok := reqs[respSeq]
 			if !ok {
@@ -112,7 +116,10 @@ func (p *KeyProvider) recvLoop() {
 				req.resp <- keyResponse{key: key}
 			case ap.PacketTypeAesKeyError:
 				var errCode uint16
-				_ = binary.Read(resp, binary.BigEndian, &errCode)
+				if err := binary.Read(resp, binary.BigEndian, &errCode); err != nil {
+					req.resp <- keyResponse{err: fmt.Errorf("truncated audio key refusal: %w", err)}
+					continue
+				}
 				req.resp <- keyResponse{err: &KeyProviderError{errCode}}
 			default:
 				panic("unexpected packet type")
@@ -148,14 +155,41 @@ func (p *KeyProvider) recvLoop() {
 }
 
 func (p *KeyProvider) Request(ctx context.Context, gid []byte, fileId []byte) ([]byte, error) {
+	start := time.Now()
+	attempts := 1
 	key, err := p.request(ctx, gid, fileId, keyRequestTimeout)
 	if errors.Is(err, errKeyRequestTimeout) {
+		attempts++
 		p.log.Warnf("no aes key for file %s after %.0fs, retrying on a new accesspoint connection",
 			hex.EncodeToString(fileId), keyRequestTimeout.Seconds())
 		key, err = p.request(ctx, gid, fileId, keyRetryTimeout)
 	}
 
+	if os.Getenv("VX_KEY_DIAG") == "1" {
+		p.log.Infof("vx-key result=%s attempts=%d elapsed_ms=%d", keyResult(err), attempts, time.Since(start).Milliseconds())
+	}
 	return key, err
+}
+
+// Keep diagnostic fields independent of packet contents and user identifiers.
+func keyResult(err error) string {
+	var refusal *KeyProviderError
+	switch {
+	case err == nil:
+		return "granted"
+	case errors.As(err, &refusal):
+		return fmt.Sprintf("refused_%d", refusal.Code)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, ap.ErrAccesspointClosed):
+		return "disconnected"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "truncated"
+	default:
+		return "other"
+	}
 }
 
 // request sends one key request, which gets its own sequence number and so

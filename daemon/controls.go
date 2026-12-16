@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -749,6 +750,16 @@ func isUnplayableMedia(err error) bool {
 		errors.As(err, &keyErr)
 }
 
+// A refusal is a terminal load error during a diagnostic run. Leave the
+// playback error classification and the upstream default policy intact.
+func shouldSkipMedia(err error) bool {
+	var keyErr *audio.KeyProviderError
+	if os.Getenv("VX_KEY_DIAG") == "1" && errors.As(err, &keyErr) {
+		return false
+	}
+	return isUnplayableMedia(err)
+}
+
 // loadCurrentTrackOrSkip loads the current track; if it is unplayable it
 // advances forward to the first playable one instead of failing — so a
 // transfer, cast or context load that lands on a refused track does not freeze
@@ -757,7 +768,7 @@ func (p *AppPlayer) loadCurrentTrackOrSkip(paused, drop, resume bool, then func(
 	uri := p.state.player.Track.GetUri()
 
 	p.loadCurrentTrack(paused, drop, resume, 0, func(err error) {
-		if err == nil || !isUnplayableMedia(err) {
+		if err == nil || !shouldSkipMedia(err) {
 			then(err)
 			return
 		}
@@ -1542,7 +1553,7 @@ func (p *AppPlayer) advanceTo(hasNextTrack bool, seed []string, drop bool, delay
 			return
 		}
 
-		if !isUnplayableMedia(err) {
+		if !shouldSkipMedia(err) {
 			p.consecutiveUnplayableSkips = 0
 			p.consecutiveKeyRefusals = 0
 			then(false, fmt.Errorf("failed loading current track (advance to %s): %w", uri, err))
